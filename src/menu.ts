@@ -6,6 +6,7 @@ export interface AppMenuHandlers {
   onSave: () => void;
   onSaveAs: () => void;
   onToggleView: () => void;
+  onToggleSplit: () => void;
   onToggleNotes: () => void;
   onToggleMarks: () => void;
   onToggleOutline: () => void;
@@ -36,6 +37,9 @@ export async function setupAppMenu(handlers: AppMenuHandlers): Promise<void> {
       case 'preview':
       case 'toggle-view':
         handlers.onToggleView();
+        break;
+      case 'toggle-split':
+        handlers.onToggleSplit();
         break;
       case 'toggle-notes':
         handlers.onToggleNotes();

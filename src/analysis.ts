@@ -51,41 +51,74 @@ export interface AnalysisSnapshot {
 
 export const analysisEffect = StateEffect.define<AnalysisSnapshot>();
 
-let snapshot: AnalysisSnapshot = { generation: 0, chapters: [] };
-let getKey: () => string = () => 'simple-writer-draft';
+const EMPTY_SNAPSHOT: AnalysisSnapshot = { generation: 0, chapters: [] };
+let latestSnapshot: AnalysisSnapshot = EMPTY_SNAPSHOT;
+const snapshots = new WeakMap<EditorView, AnalysisSnapshot>();
+const jobs = new WeakMap<EditorView, { generation: number; timer?: ReturnType<typeof setTimeout> }>();
+const liveViews = new Set<EditorView>();
+let getKey: (view: EditorView) => string | null = () => null;
+let isFocusedView: (view: EditorView) => boolean = () => true;
 let onProgress: ((progress: AnalysisProgress | null) => void) | null = null;
-let onReady: ((snapshot: AnalysisSnapshot) => void) | null = null;
-let generation = 0;
-let timer: ReturnType<typeof setTimeout> | undefined;
+let onReady: ((snapshot: AnalysisSnapshot, view: EditorView) => void) | null = null;
 let forceSpelling = false;
+let spellingEpoch = 0;
 let dictionariesReady: Promise<void> | null = null;
 
-export function analysisSnapshot(): AnalysisSnapshot {
-  return snapshot;
+function jobFor(view: EditorView): { generation: number; timer?: ReturnType<typeof setTimeout> } {
+  let job = jobs.get(view);
+  if (!job) {
+    job = { generation: 0 };
+    jobs.set(view, job);
+  }
+  return job;
 }
 
-export function setAnalysisDocumentKey(fn: () => string): void {
+function isCurrent(view: EditorView, token: number): boolean {
+  return jobs.get(view)?.generation === token;
+}
+
+export function analysisSnapshot(view?: EditorView): AnalysisSnapshot {
+  if (view) return snapshots.get(view) ?? EMPTY_SNAPSHOT;
+  return latestSnapshot;
+}
+
+export function setAnalysisDocumentKey(fn: (view: EditorView) => string | null): void {
   getKey = fn;
+}
+
+// Progress in the status bar follows the pane being written in. A check of
+// the other pane must not overwrite it.
+export function setAnalysisFocus(fn: (view: EditorView) => boolean): void {
+  isFocusedView = fn;
 }
 
 export function setAnalysisProgress(fn: (progress: AnalysisProgress | null) => void): void {
   onProgress = fn;
 }
 
-export function setAnalysisListener(fn: (snapshot: AnalysisSnapshot) => void): void {
+export function setAnalysisListener(fn: (snapshot: AnalysisSnapshot, view: EditorView) => void): void {
   onReady = fn;
 }
 
 export function invalidateSpellingReuse(): void {
   forceSpelling = true;
+  spellingEpoch++;
 }
 
 export function scheduleAnalysis(view: EditorView): void {
-  const token = ++generation;
-  clearTimeout(timer);
-  timer = setTimeout(() => {
+  liveViews.add(view);
+  const job = jobFor(view);
+  const token = ++job.generation;
+  clearTimeout(job.timer);
+  job.timer = setTimeout(() => {
     void runAnalysis(view, token);
   }, 300);
+}
+
+// Dictionary and grammar settings are shared, so both panes have to rescan.
+export function rescanAnalyses(origin: EditorView): void {
+  liveViews.add(origin);
+  for (const view of liveViews) scheduleAnalysis(view);
 }
 
 export function hashText(text: string): string {
@@ -168,7 +201,12 @@ function chapterOnlySettings(settings: GrammarSettings): GrammarSettings {
   };
 }
 
-async function spellingIn(text: string, lex: Lexicon, token: number): Promise<SpellMark[] | null> {
+async function spellingIn(
+  view: EditorView,
+  text: string,
+  lex: Lexicon,
+  token: number,
+): Promise<SpellMark[] | null> {
   if (!spellReady()) return [];
   const noteBlocks = findNoteBlocks(text);
   const bookBlocks = findBookBlocks(text);
@@ -179,7 +217,7 @@ async function spellingIn(text: string, lex: Lexicon, token: number): Promise<Sp
   let words = 0;
   const dict = spellScanDict();
   for (const line of lines) {
-    if (token !== generation) return null;
+    if (!isCurrent(view, token)) return null;
     if (
       !isLineInNotes(noteBlocks, offset) &&
       !isLineInBook(bookBlocks, offset) &&
@@ -221,12 +259,14 @@ function projectParagraph(
 }
 
 async function buildChapter(
+  view: EditorView,
   chapter: TextSlice,
   lex: Lexicon,
   settings: GrammarSettings,
   grammarByHash: Map<string, StoredParagraph> | null,
   spellingByHash: Map<string, StoredParagraph> | null,
   token: number,
+  refreshSpelling: boolean,
 ): Promise<{ record: StoredChapter; grammar: GrammarIssue[]; spelling: SpellMark[] } | null> {
   const slices = paragraphSlices(chapter.text);
   const stored: StoredParagraph[] = [];
@@ -235,13 +275,13 @@ async function buildChapter(
   const local = localSettings(settings);
 
   for (let i = 0; i < slices.length; i++) {
-    if (token !== generation) return null;
+    if (!isCurrent(view, token)) return null;
     const slice = slices[i];
     const hash = hashText(slice.text);
     const grammarHit = grammarByHash?.get(hash) ?? null;
     const spellingHit = spellingByHash?.get(hash) ?? null;
     const keepGrammar = grammarHit !== null;
-    const keepSpelling = Boolean(spellingHit && spellingHit.spellingReady && !forceSpelling);
+    const keepSpelling = Boolean(spellingHit && spellingHit.spellingReady && !refreshSpelling);
     if (keepGrammar && keepSpelling && grammarHit && spellingHit) {
       const paragraph: StoredParagraph = {
         hash,
@@ -261,8 +301,8 @@ async function buildChapter(
           ? findGrammarIssuesFor(slice.text, lex, local)
           : [];
     const spell =
-      keepSpelling && spellingHit ? spellingHit.spelling : ((await spellingIn(slice.text, lex, token)) ?? []);
-    if (token !== generation) return null;
+      keepSpelling && spellingHit ? spellingHit.spelling       : ((await spellingIn(view, slice.text, lex, token)) ?? []);
+    if (!isCurrent(view, token)) return null;
     const paragraph: StoredParagraph = {
       hash,
       grammar: found.map((issue) => ({ ...issue })),
@@ -279,7 +319,7 @@ async function buildChapter(
     chapterGrammar = findGrammarIssuesFor(chapter.text, lex, chapterOnlySettings(settings));
     await yieldFrame();
   }
-  if (token !== generation) return null;
+  if (!isCurrent(view, token)) return null;
 
   for (const issue of chapterGrammar) {
     grammar.push({ ...issue, from: issue.from + chapter.from, to: issue.to + chapter.from });
@@ -316,6 +356,7 @@ function fromStoredChapter(chapter: TextSlice, cached: StoredChapter): { grammar
 }
 
 async function ensureDictionaries(
+  view: EditorView,
   token: number,
   report: (progress: AnalysisProgress) => void,
 ): Promise<boolean> {
@@ -326,29 +367,36 @@ async function ensureDictionaries(
   }
   let waiting = true;
   const flash = setTimeout(() => {
-    if (waiting && token === generation) report({ label: 'Loading dictionaries…', ratio: 0 });
+    if (waiting && isCurrent(view, token)) report({ label: 'Loading dictionaries…', ratio: 0 });
   }, 400);
   await dictionariesReady;
   waiting = false;
   clearTimeout(flash);
-  return token === generation;
+  return isCurrent(view, token);
 }
 
 async function runAnalysis(view: EditorView, token: number): Promise<void> {
-  const key = getKey();
+  const key = getKey(view);
   const report = (progress: AnalysisProgress | null) => {
-    if (token === generation) onProgress?.(progress);
+    if (!isCurrent(view, token) || !isFocusedView(view)) return;
+    onProgress?.(progress);
   };
-  if (!(await ensureDictionaries(token, report))) return;
+  if (!key) {
+    report(null);
+    return;
+  }
+  if (!(await ensureDictionaries(view, token, report))) return;
 
   const doc = view.state.doc.toString();
-  if (token !== generation) return;
+  if (!isCurrent(view, token)) return;
+  const refreshSpelling = forceSpelling;
+  const epoch = spellingEpoch;
   const settings = grammarSettings();
   const lex = readLexicon(doc);
   const lexKey = lexHash(lex);
   const ruleKey = settingsKey(settings);
   const stored = await readDocCache(key);
-  if (token !== generation) return;
+  if (!isCurrent(view, token)) return;
 
   const chapters = chapterSlices(doc);
   const lexSame = stored !== null && stored.lexHash === lexKey;
@@ -358,10 +406,10 @@ async function runAnalysis(view: EditorView, token: number): Promise<void> {
   const chapterByHash = new Map<string, StoredChapter>();
   if (stored && lexSame) {
     for (const cached of stored.chapters) {
-      if (rulesSame && !forceSpelling && cached.grammarReady) chapterByHash.set(cached.hash, cached);
+      if (rulesSame && !refreshSpelling && cached.grammarReady) chapterByHash.set(cached.hash, cached);
       for (const paragraph of cached.paragraphs) {
         if (rulesSame && cached.grammarReady) grammarByHash.set(paragraph.hash, paragraph);
-        if (paragraph.spellingReady && !forceSpelling) spellingByHash.set(paragraph.hash, paragraph);
+        if (paragraph.spellingReady && !refreshSpelling) spellingByHash.set(paragraph.hash, paragraph);
       }
     }
   }
@@ -379,7 +427,7 @@ async function runAnalysis(view: EditorView, token: number): Promise<void> {
   const visible: AnalysisChapter[] = [];
   const absoluteGrammar: GrammarIssue[] = [];
   for (let i = 0; i < chapters.length; i++) {
-    if (token !== generation) return;
+    if (!isCurrent(view, token)) return;
     const chapter = chapters[i];
     const cachedChapter = chapterByHash.get(chapterHashes[i]);
     if (cachedChapter) {
@@ -390,8 +438,17 @@ async function runAnalysis(view: EditorView, token: number): Promise<void> {
       continue;
     }
 
-    const built = await buildChapter(chapter, lex, settings, grammarByHash, spellingByHash, token);
-    if (!built || token !== generation) return;
+    const built = await buildChapter(
+      view,
+      chapter,
+      lex,
+      settings,
+      grammarByHash,
+      spellingByHash,
+      token,
+      refreshSpelling,
+    );
+    if (!built || !isCurrent(view, token)) return;
     nextChapters.push(built.record);
     visible.push({ from: chapter.from, grammar: built.grammar, spelling: built.spelling });
     absoluteGrammar.push(...built.grammar);
@@ -404,13 +461,15 @@ async function runAnalysis(view: EditorView, token: number): Promise<void> {
     }
   }
 
-  if (token !== generation) return;
+  if (!isCurrent(view, token)) return;
   if (view.state.doc.toString() !== doc) {
     scheduleAnalysis(view);
     return;
   }
 
-  forceSpelling = false;
+  // A dictionary edit that landed while this pass ran keeps the flag set
+  // so the follow-up scan still recomputes spelling.
+  if (refreshSpelling && epoch === spellingEpoch) forceSpelling = false;
   await writeDocCache(key, {
     version: 1,
     lexHash: lexKey,
@@ -418,11 +477,13 @@ async function runAnalysis(view: EditorView, token: number): Promise<void> {
     chapters: nextChapters,
   });
   await flushSpellingCache();
-  if (token !== generation) return;
+  if (!isCurrent(view, token)) return;
 
-  snapshot = { generation: token, chapters: visible };
+  const snapshot = { generation: token, chapters: visible };
+  snapshots.set(view, snapshot);
+  latestSnapshot = snapshot;
   setLatestGrammarIssues(absoluteGrammar);
-  onReady?.(snapshot);
+  onReady?.(snapshot, view);
   report(null);
   view.dispatch({
     effects: analysisEffect.of(snapshot),

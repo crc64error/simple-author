@@ -67,6 +67,13 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
         true,
         Some("CmdOrCtrl+P"),
     )?;
+    let toggle_split = MenuItem::with_id(
+        handle,
+        "toggle-split",
+        "Side by Side",
+        true,
+        Some("CmdOrCtrl+\\"),
+    )?;
     let toggle_notes =
         MenuItem::with_id(handle, "toggle-notes", "Toggle Author Notes", true, None::<&str>)?;
     let toggle_marks = MenuItem::with_id(
@@ -81,6 +88,7 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<()> {
 
     let view_submenu = SubmenuBuilder::new(handle, "View")
         .item(&toggle_view_item)
+        .item(&toggle_split)
         .separator()
         .item(&toggle_notes)
         .item(&toggle_marks)

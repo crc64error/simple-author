@@ -22,6 +22,7 @@ const EMPTY_QUERY: FindQuery = { search: '', replace: '', caseSensitive: false, 
 let query: FindQuery = { ...EMPTY_QUERY };
 let barOpen = false;
 let opener: ((view: EditorView) => void) | null = null;
+let activeFindView: EditorView | null = null;
 
 const refreshEffect = StateEffect.define<void>();
 
@@ -90,7 +91,7 @@ export const findHighlightPlugin = ViewPlugin.fromClass(
     }
 
     syncMatches(view: EditorView) {
-      if (!barOpen || !query.search) {
+      if (view !== activeFindView || !barOpen || !query.search) {
         this.matches = [];
         this.matchKey = '';
         return;
@@ -145,7 +146,14 @@ function indexFrom(matches: TextMatch[], pos: number, direction: 1 | -1): number
   return matches.length - 1;
 }
 
-export function setupFindBar(view: EditorView, host: HTMLElement): { open: () => void } {
+export function setupFindBar(
+  initialView: EditorView,
+  initialHost: HTMLElement,
+  hostFor: (view: EditorView) => HTMLElement,
+): { open: () => void; retarget: (view: EditorView, host: HTMLElement) => void } {
+  let view = initialView;
+  let host = initialHost;
+  activeFindView = initialView;
   const bar = document.createElement('div');
   bar.className = 'find-bar';
   bar.hidden = true;
@@ -185,7 +193,30 @@ export function setupFindBar(view: EditorView, host: HTMLElement): { open: () =>
   findRow.append(searchInput, caseBtn, wordBtn, prevBtn, nextBtn, count, closeBtn);
   replaceRow.append(replaceInput, replaceBtn, allBtn);
   bar.append(findRow, replaceRow);
-  host.insertBefore(bar, host.querySelector('#editor'));
+  const firstAnchor = host.querySelector('.editor-main');
+  if (firstAnchor) host.insertBefore(bar, firstAnchor);
+  else host.appendChild(bar);
+
+  function retarget(next: EditorView, nextHost: HTMLElement): void {
+    const previous = view;
+    view = next;
+    activeFindView = next;
+    if (host !== nextHost) {
+      const anchor = nextHost.querySelector('.editor-main');
+      if (anchor) nextHost.insertBefore(bar, anchor);
+      else nextHost.appendChild(bar);
+      host = nextHost;
+    }
+    const refresh = {
+      effects: refreshEffect.of(),
+      annotations: Transaction.addToHistory.of(false),
+    };
+    if (previous !== next) previous.dispatch(refresh);
+    if (barOpen) {
+      next.dispatch(refresh);
+      updateCount();
+    }
+  }
 
   function readQuery(): FindQuery {
     return {
@@ -376,9 +407,12 @@ export function setupFindBar(view: EditorView, host: HTMLElement): { open: () =>
     open();
   });
 
-  opener = () => open();
+  opener = (next: EditorView) => {
+    if (next !== view) retarget(next, hostFor(next));
+    open();
+  };
 
-  return { open };
+  return { open, retarget };
 }
 
 function toggleButton(label: string, title: string): HTMLButtonElement {

@@ -21,6 +21,9 @@
             <button type="button" id="btn-view-markdown" class="view-toggle-btn" aria-pressed="true">Markdown</button>
             <button type="button" id="btn-view-rendered" class="view-toggle-btn" aria-pressed="false">Rendered</button>
           </div>
+          <button type="button" id="btn-split" class="tool-btn secondary" title="Side by side (Ctrl+\ or ⌘\, Shift to switch panes)" aria-pressed="false" aria-keyshortcuts="Control+\\ Meta+\\">
+            Split
+          </button>
           <button type="button" id="btn-section" class="tool-btn" title="Section / Part (# )">
             <span class="tool-icon">¶</span> Section
           </button>
@@ -100,24 +103,49 @@
           </div>
         </aside>
         <div id="editor-container" class="editor-container">
-          <div id="tab-bar" class="tab-bar" role="tablist" aria-label="Open documents"></div>
-          <div id="reminders-panel" class="reminders-panel">
-            <div class="reminders-header">
-              <span class="reminders-label">Writing Reminders</span>
-              <span class="reminders-hint">not included in export</span>
-              <button type="button" id="btn-toggle-reminders" class="reminders-toggle" aria-expanded="true" title="Hide writing reminders">−</button>
-            </div>
-            <div class="reminders-body">
-              <textarea
-                id="reminders-input"
-                class="reminders-input"
-                rows="2"
-                spellcheck="true"
-                placeholder="Short notes to keep in view while you write…"
-              ></textarea>
-            </div>
+          <div id="editor-split" class="editor-split">
+            <section id="pane-left" class="editor-pane" data-pane="left">
+              <div id="tab-bar" class="tab-bar" role="tablist" aria-label="Open documents"></div>
+              <div id="reminders-panel" class="reminders-panel">
+                <div class="reminders-header">
+                  <span class="reminders-label">Writing Reminders</span>
+                  <span class="reminders-hint">not included in export</span>
+                  <button type="button" id="btn-toggle-reminders" class="reminders-toggle" aria-expanded="true" title="Hide writing reminders">−</button>
+                </div>
+                <div class="reminders-body">
+                  <textarea
+                    id="reminders-input"
+                    class="reminders-input"
+                    rows="2"
+                    spellcheck="true"
+                    placeholder="Short notes to keep in view while you write…"
+                  ></textarea>
+                </div>
+              </div>
+              <div id="editor" class="editor-main"></div>
+              <div id="pane-left-empty" class="pane-empty" hidden>
+                <p>No document in this pane.</p>
+                <p>Choose a tab above, or start a new one with +.</p>
+              </div>
+            </section>
+            <div
+              id="pane-divider"
+              class="pane-divider"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize panes"
+              tabindex="0"
+              hidden
+            ></div>
+            <section id="pane-right" class="editor-pane" data-pane="right" hidden>
+              <div id="tab-bar-right" class="tab-bar" role="tablist" aria-label="Documents in the right pane"></div>
+              <div id="editor-right" class="editor-main"></div>
+              <div id="pane-right-empty" class="pane-empty" hidden>
+                <p>No document in this pane.</p>
+                <p>Choose a tab above, or start a new one with +.</p>
+              </div>
+            </section>
           </div>
-          <div id="editor" class="editor-main"></div>
         </div>
       </main>
 
