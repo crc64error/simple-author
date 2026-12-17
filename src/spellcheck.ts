@@ -1,6 +1,6 @@
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from '@codemirror/view';
 import NSpell from 'nspell';
-import { analysisEffect, analysisSnapshot, invalidateSpellingReuse, scheduleAnalysis } from './analysis';
+import { analysisEffect, analysisSnapshot, invalidateSpellingReuse, rescanAnalyses, scheduleAnalysis } from './analysis';
 import { deleteWordVerdict, readWordVerdicts, writeWordVerdicts } from './analysis-cache';
 import { isBookWord, lookupName, readLexicon, type Lexicon } from './lexicon';
 import { WORD_REGEX_SOURCE, isSentenceStart, straightenApostrophes } from './prose';
@@ -275,7 +275,7 @@ const misspelledMark = Decoration.mark({
 function marksFromCache(view: EditorView): DecorationSet {
   const max = view.state.doc.length;
   const ranges = [];
-  for (const chapter of analysisSnapshot().chapters) {
+  for (const chapter of analysisSnapshot(view).chapters) {
     for (const mark of chapter.spelling) {
       if (mark.from < mark.to && mark.to <= max) ranges.push(misspelledMark.range(mark.from, mark.to));
     }
@@ -309,5 +309,5 @@ export const spellcheckPlugin = ViewPlugin.fromClass(
 
 export function refreshSpellcheck(view: EditorView): void {
   invalidateSpellingReuse();
-  scheduleAnalysis(view);
+  rescanAnalyses(view);
 }

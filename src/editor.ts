@@ -110,13 +110,16 @@ export function wrapEdit(state: EditorState, before: string, after: string): Tra
   };
 }
 
+export type EditorPane = 'left' | 'right';
+
 export interface WriterEditor {
   view: EditorView;
   getContent: () => string;
   setContent: (text: string) => void;
-  createDocState: (content: string) => EditorState;
   getState: () => EditorState;
   setState: (state: EditorState) => void;
+  getScrollTop: () => number;
+  setScrollTop: (top: number) => void;
   wrapSelection: (before: string, after: string) => void;
   insertLinePrefix: (prefix: string) => void;
   scrollTo: (pos: number) => void;
@@ -131,22 +134,30 @@ export interface WriterEditor {
   setSyllableGutter: (on: boolean) => void;
 }
 
+export interface EditorSession {
+  createState: (content: string) => EditorState;
+  placeholder: () => EditorState;
+  // State swaps must not autosave the empty placeholder over a manuscript.
+  suppress: (on: boolean) => void;
+  openPane: (parent: HTMLElement, shell: HTMLElement, pane: EditorPane) => WriterEditor;
+}
+
 function emitSnapshot(view: EditorView, onUpdate: (snapshot: EditorSnapshot) => void): void {
   const doc = view.state.doc.toString();
   const cursorPos = view.state.selection.main.head;
   onUpdate({ doc, cursorPos, counts: computeWordCounts(doc, cursorPos) });
 }
 
-export function createEditor(
-  parent: HTMLElement,
-  editorContainer: HTMLElement,
-  onUpdate: (snapshot: EditorSnapshot) => void,
-  getDraftKey: () => string,
-): WriterEditor {
+export function createEditorSession(
+  onUpdate: (pane: EditorPane, snapshot: EditorSnapshot) => void,
+  draftKeyFor: (pane: EditorPane) => string | null,
+): EditorSession {
   const syllableCompartment = new Compartment();
+  const paneOfView = new WeakMap<EditorView, EditorPane>();
+  let suppressed = false;
 
-  // Shared by every tab's EditorState, so each tab keeps its own document,
-  // selection, and undo history while behaving identically.
+  // Shared by every tab's EditorState and both panes, so a document keeps
+  // its selection and undo history when it moves from one pane to the other.
   const extensions = [
     syllableCompartment.of([]),
     history(),
@@ -169,38 +180,50 @@ export function createEditor(
     spellcheckPlugin,
     EditorView.lineWrapping,
     EditorView.updateListener.of((update) => {
+      if (suppressed) return;
+      const pane = paneOfView.get(update.view);
+      if (!pane) return;
       if (update.docChanged) {
-        try {
-          localStorage.setItem(getDraftKey(), update.state.doc.toString());
-        } catch {
-          /* storage unavailable */
+        const key = draftKeyFor(pane);
+        if (key) {
+          try {
+            localStorage.setItem(key, update.state.doc.toString());
+          } catch {
+            /* storage unavailable */
+          }
         }
       }
       if (update.docChanged || update.selectionSet) {
-        emitSnapshot(update.view, onUpdate);
+        emitSnapshot(update.view, (snapshot) => onUpdate(pane, snapshot));
       }
     }),
   ];
 
-  const createDocState = (content: string) => EditorState.create({ doc: content, extensions });
+  const createState = (content: string) => EditorState.create({ doc: content, extensions });
 
-  const view = new EditorView({ state: createDocState(''), parent });
+  function openPane(parent: HTMLElement, shell: HTMLElement, pane: EditorPane): WriterEditor {
+    const view = new EditorView({ state: createState(''), parent });
+    paneOfView.set(view, pane);
 
-  // Line heights are measured with the fallback font until Crimson Pro
-  // arrives; without a re-measure, clicks resolve against stale geometry.
-  void document.fonts?.ready.then(() => view.requestMeasure());
+    // Line heights are measured with the fallback font until Crimson Pro
+    // arrives; without a re-measure, clicks resolve against stale geometry.
+    void document.fonts?.ready.then(() => view.requestMeasure());
 
-  emitSnapshot(view, onUpdate);
-
-  return {
-    view,
-    getContent: () => view.state.doc.toString(),
-    createDocState,
-    getState: () => view.state,
-    setState: (state: EditorState) => {
-      view.setState(state);
-      emitSnapshot(view, onUpdate);
-    },
+    return {
+      view,
+      getContent: () => view.state.doc.toString(),
+      getState: () => view.state,
+      setState: (state: EditorState) => {
+        view.setState(state);
+        view.requestMeasure();
+      },
+      getScrollTop: () => view.scrollDOM.scrollTop,
+      setScrollTop: (top: number) => {
+        view.scrollDOM.scrollTop = top;
+        requestAnimationFrame(() => {
+          if (Math.abs(view.scrollDOM.scrollTop - top) > 1) view.scrollDOM.scrollTop = top;
+        });
+      },
     setContent: (text: string) => {
       // Pin the cursor to the start of the newly opened document. Leaving it
       // to selection mapping can strand the caret off-screen, and WebKit
@@ -287,7 +310,7 @@ export function createEditor(
       view.focus();
     },
     setShowNotes: (show: boolean) => {
-      editorContainer.classList.toggle('notes-hidden', !show);
+      shell.classList.toggle('notes-hidden', !show);
       view.dom.classList.toggle('notes-hidden', !show);
     },
     setShowInvisibles: (show: boolean) => {
@@ -295,7 +318,7 @@ export function createEditor(
     },
     setRenderedMode: (on: boolean) => {
       view.dispatch({ effects: setRenderedModeEffect.of(on) });
-      editorContainer.classList.toggle('rendered-mode', on);
+      shell.classList.toggle('rendered-mode', on);
     },
     setScriptureHighlight: (on: boolean) => {
       view.dispatch({ effects: setScriptureModeEffect.of(on) });
@@ -308,5 +331,15 @@ export function createEditor(
         effects: syllableCompartment.reconfigure(on ? syllableGutter() : []),
       });
     },
+    };
+  }
+
+  return {
+    createState,
+    placeholder: () => createState(''),
+    suppress: (on: boolean) => {
+      suppressed = on;
+    },
+    openPane,
   };
 }

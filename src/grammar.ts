@@ -2,7 +2,7 @@
 // Nothing here rewrites the manuscript — a hint, not a correction.
 
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from '@codemirror/view';
-import { analysisEffect, analysisSnapshot, scheduleAnalysis } from './analysis';
+import { analysisEffect, analysisSnapshot, rescanAnalyses, scheduleAnalysis } from './analysis';
 import { findBookBlocks, readLexicon, type Lexicon } from './lexicon';
 import { findNoteBlocks } from './notes';
 import { WORD_REGEX_SOURCE, gapEndsSentence } from './prose';
@@ -503,7 +503,16 @@ export function setLatestGrammarIssues(issues: GrammarIssue[]): void {
   latestIssues = issues;
 }
 
-export function grammarIssuesAt(pos: number): GrammarIssue[] {
+export function grammarIssuesAt(pos: number, view?: EditorView): GrammarIssue[] {
+  if (view) {
+    const found: GrammarIssue[] = [];
+    for (const chapter of analysisSnapshot(view).chapters) {
+      for (const issue of chapter.grammar) {
+        if (pos >= issue.from && pos <= issue.to) found.push(issue);
+      }
+    }
+    return found;
+  }
   return latestIssues.filter((issue) => pos >= issue.from && pos <= issue.to);
 }
 
@@ -540,7 +549,7 @@ export const grammarPlugin = ViewPlugin.fromClass(
     private build(view: EditorView): DecorationSet {
       const max = view.state.doc.length;
       const ranges = [];
-      for (const chapter of analysisSnapshot().chapters) {
+      for (const chapter of analysisSnapshot(view).chapters) {
         for (const issue of chapter.grammar) {
           if (issue.from < issue.to && issue.to <= max) {
             ranges.push(hintMark(issue.message).range(issue.from, issue.to));
@@ -554,7 +563,7 @@ export const grammarPlugin = ViewPlugin.fromClass(
 );
 
 export function refreshGrammar(view: EditorView): void {
-  scheduleAnalysis(view);
+  rescanAnalyses(view);
 }
 
 export function mountGrammarMenu(button: HTMLButtonElement, getView: () => EditorView): void {

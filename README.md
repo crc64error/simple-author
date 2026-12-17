@@ -13,6 +13,10 @@ and your manuscript never leave your machine.
   live outline; your book is a portable `.md` file, never a proprietary format
 - **Tabs** — several documents open at once, each with its own undo history,
   cursor position, and writing mode; open tabs are restored on relaunch
+- **Side by side** — split the page into two panes (`Ctrl+\` or `⌘\`) to keep
+  a guide, outline, or another chapter open while you write. Drag the divider
+  to resize; each pane has its own document, scroll position, cursor, and undo
+  history, and the layout comes back on relaunch
 - **Writing modes** — Book, Lyrics, Poetry, and Sermon: the structure buttons,
   counts (words, lines, stanzas, estimated speaking time), and templates adapt
   to what you're writing; sermon mode highlights scripture references

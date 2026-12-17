@@ -24,6 +24,9 @@ import { grammarIssuesAt, refreshGrammar, ruleLabel, setGrammarRule } from './gr
 
 export interface ContextMenuOptions {
   showRhymes: () => boolean;
+  // The right-clicked pane becomes the active one before the menu is built,
+  // so rhymes and the toolbar follow that document.
+  onOpen?: (view: EditorView) => void;
 }
 
 interface WordHit {
@@ -32,7 +35,8 @@ interface WordHit {
   text: string;
 }
 
-export function setupContextMenu(view: EditorView, options: ContextMenuOptions): void {
+export function setupContextMenu(options: ContextMenuOptions): { attach: (view: EditorView) => void } {
+  let view!: EditorView;
   const menu = document.createElement('div');
   menu.className = 'ctx-menu';
   menu.hidden = true;
@@ -244,7 +248,7 @@ export function setupContextMenu(view: EditorView, options: ContextMenuOptions):
 
     if (clickPos !== null) {
       const seen = new Set<string>();
-      for (const issue of grammarIssuesAt(clickPos)) {
+      for (const issue of grammarIssuesAt(clickPos, view)) {
         if (seen.has(issue.rule)) continue;
         seen.add(issue.rule);
         addLabel(menu, issue.message);
@@ -288,25 +292,30 @@ export function setupContextMenu(view: EditorView, options: ContextMenuOptions):
     });
   }
 
-  view.dom.addEventListener('contextmenu', (event) => {
-    event.preventDefault();
-    close();
-    openToken++;
+  function attach(next: EditorView): void {
+    next.dom.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      view = next;
+      options.onOpen?.(next);
+      close();
+      openToken++;
 
-    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-    const hit = pos === null ? null : wordAt(pos);
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      const hit = pos === null ? null : wordAt(pos);
 
-    if (hit) {
-      const sel = view.state.selection.main;
-      const insideSelection = sel.from !== sel.to && hit.from >= sel.from && hit.to <= sel.to;
-      if (!insideSelection) {
-        view.dispatch({ selection: { anchor: hit.from, head: hit.to } });
+      if (hit) {
+        const sel = view.state.selection.main;
+        const insideSelection = sel.from !== sel.to && hit.from >= sel.from && hit.to <= sel.to;
+        if (!insideSelection) {
+          view.dispatch({ selection: { anchor: hit.from, head: hit.to } });
+        }
       }
-    }
 
-    buildMenu(hit, pos);
-    place(event.clientX, event.clientY);
-  });
+      buildMenu(hit, pos);
+      place(event.clientX, event.clientY);
+    });
+    next.scrollDOM.addEventListener('scroll', close);
+  }
 
   document.addEventListener(
     'mousedown',
@@ -318,7 +327,8 @@ export function setupContextMenu(view: EditorView, options: ContextMenuOptions):
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') close();
   });
-  view.scrollDOM.addEventListener('scroll', close);
   window.addEventListener('resize', close);
   window.addEventListener('blur', close);
+
+  return { attach };
 }
